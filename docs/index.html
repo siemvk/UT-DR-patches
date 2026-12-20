@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>macOS → Windows Patches</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    body {
+      max-width: 640px;
+      margin: 4rem auto;
+      padding: 0 1.25rem;
+      background: #0f0f12;
+      color: #e6e6eb;
+      line-height: 1.5;
+    }
+    h1 { font-size: 1.4rem; margin-bottom: 0.25rem; }
+    .muted { color: #8c8c9a; font-size: 0.9rem; margin-bottom: 2rem; }
+    .card {
+      background: #18181f;
+      border: 1px solid #2b2b36;
+      border-radius: 8px;
+      padding: 1rem 1.25rem;
+      margin-bottom: 1rem;
+    }
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 1rem;
+      margin-bottom: 0.75rem;
+    }
+    .card-header h2 { font-size: 1.05rem; margin: 0; }
+    .meta { color: #8c8c9a; font-size: 0.8rem; }
+    .patch-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.4rem;
+    }
+    .patch-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0.5rem 0.75rem;
+      background: #111116;
+      border: 1px solid #24242e;
+      border-radius: 6px;
+      text-decoration: none;
+      color: #e6e6eb;
+      font-size: 0.9rem;
+    }
+    .patch-row:hover { border-color: #3b82f6; }
+    .size { color: #8c8c9a; font-size: 0.8rem; }
+    details { margin-top: 0.75rem; }
+    summary { cursor: pointer; user-select: none; }
+    .older-build { margin-top: 0.65rem; }
+    .older-build .meta { margin-bottom: 0.35rem; }
+    .error { color: #f87171; }
+  </style>
+</head>
+<body>
+  <h1>macOS → Windows Patches</h1>
+  <div class="muted"><code>xdelta3</code> patches to convert <code>game.ios</code> to <code>data.win</code>.</div>
+
+  <div id="list">Loading...</div>
+
+  <script type="module">
+    const BUCKET_URL = "https://storage.siemvk.nl/patches";
+    const listEl = document.getElementById("list");
+
+    function formatBytes(bytes) {
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    function renderPatchList(gameName, build) {
+      const wrap = document.createElement("div");
+      wrap.className = "patch-list";
+
+      for (const [id, info] of Object.entries(build.patches)) {
+        const a = document.createElement("a");
+        a.className = "patch-row";
+        a.href = `${BUCKET_URL}/${info.key}`;
+        a.download = `${gameName.toLowerCase()}-${id}-${build.buildId}.xdelta`;
+        a.innerHTML = `
+          <span>${id}.xdelta</span>
+          <span class="size">${formatBytes(info.size)}</span>
+        `;
+        wrap.appendChild(a);
+      }
+
+      return wrap;
+    }
+
+    async function init() {
+      try {
+        const res = await fetch(`${BUCKET_URL}/info.json`, { cache: "no-cache" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const manifest = await res.json();
+        const entries = Object.entries(manifest);
+
+        if (entries.length === 0) {
+          listEl.innerHTML = '<div class="muted">No patches available.</div>';
+          return;
+        }
+
+        listEl.innerHTML = "";
+
+        for (const [appId, game] of entries) {
+          if (!game.builds?.length) continue;
+
+          const [latest, ...older] = game.builds;
+          const card = document.createElement("div");
+          card.className = "card";
+
+          const date = new Date(latest.updatedAt).toLocaleString("en-US");
+          card.innerHTML = `
+            <div class="card-header">
+              <h2>${game.name} <span class="meta">(${appId})</span></h2>
+              <span class="meta">Build ${latest.buildId} · ${date}</span>
+            </div>
+          `;
+
+          card.appendChild(renderPatchList(game.name, latest));
+
+          if (older.length > 0) {
+            const details = document.createElement("details");
+            details.innerHTML = `<summary class="meta">Older versions (${older.length})</summary>`;
+
+            for (const build of older) {
+              const sub = document.createElement("div");
+              sub.className = "older-build";
+              const oldDate = new Date(build.updatedAt).toLocaleString("en-US");
+              sub.innerHTML = `<div class="meta">Build ${build.buildId} · ${oldDate}</div>`;
+              sub.appendChild(renderPatchList(game.name, build));
+              details.appendChild(sub);
+            }
+
+            card.appendChild(details);
+          }
+
+          listEl.appendChild(card);
+        }
+      } catch (err) {
+        const errEl = document.createElement("div");
+        errEl.className = "error";
+        errEl.textContent = `Failed to load info.json: ${err.message}`;
+        listEl.replaceChildren(errEl);
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>

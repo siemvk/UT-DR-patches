@@ -11,5 +11,24 @@
         "winFile": "data.win"
       }
     ]
+  },
+  {
+    "name": "Deltarune",
+    "appId": "1671210",
+    "macDepot": "1671213",
+    "winDepot": "1671212",
+    "targets": [
+      {
+        "id": "launcher",
+        "macFile": "DELTARUNE.app/Contents/Resources/game.ios",
+        "winFile": "data.win"
+      }
+    ],
+    "chapterGlob": {
+      "macPattern": "DELTARUNE.app/Contents/Resources/chapter*_mac/game.ios",
+      "regex": "chapter(\\d+)_mac",
+      "winTemplate": "chapter$1_windows/data.win",
+      "idTemplate": "chapter$1"
+    }
   }
 ]

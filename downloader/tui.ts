@@ -27,61 +27,62 @@ async function prompt(label: string, fallback = ""): Promise<string> {
 
 async function addGame(games: GameConfig[]) {
   clear();
-  console.log(bold("Game toevoegen\n"));
+  console.log(bold("Add game\n"));
 
-  const name = await prompt("Naam");
+  const name = await prompt("Name");
   const appId = await prompt("App ID");
   const macDepot = await prompt("macOS Depot ID");
   const winDepot = await prompt("Windows Depot ID");
 
   const targets: FileTarget[] = [];
-  console.log(dim("\nVoeg file targets toe (laat ID leeg om te stoppen):"));
+  console.log(dim("\nAdd file targets (leave ID empty to stop):"));
   while (true) {
-    const id = await prompt("Target ID (bijv. main of launcher)");
+    const id = await prompt("Target ID (e.g. main or launcher)");
     if (!id) break;
-    const macFile = await prompt("  macOS bestandspad");
-    const winFile = await prompt("  Windows bestandspad");
+    const macFile = await prompt("  macOS file path");
+    const winFile = await prompt("  Windows file path");
     targets.push({ id, macFile, winFile });
   }
 
-  const useGlob = (await prompt("Chapter glob toevoegen? (y/N)", "n")).toLowerCase() === "y";
+  const useGlob = (await prompt("Add chapter glob? (y/N)", "n")).toLowerCase() === "y";
   const game: GameConfig = { name, appId, macDepot, winDepot, targets };
 
   if (useGlob) {
     game.chapterGlob = {
       macPattern: await prompt("  macOS glob pattern", "DELTARUNE.app/Contents/Resources/chapter*_mac/game.ios"),
       regex: await prompt("  Chapter regex", "chapter(\\d+)_mac"),
-      winTemplate: await prompt("  Windows pad template", "chapter$1_windows/data.win"),
+      winTemplate: await prompt("  Windows path template", "chapter$1_windows/data.win"),
       idTemplate: await prompt("  Target ID template", "chapter$1"),
     };
   }
 
   games.push(game);
   await saveGames(games);
-  console.log("\nOpgeslagen.");
-  await rl.question(dim("Druk op Enter om terug te gaan..."));
+  console.log("\nSaved.");
+  await rl.question(dim("Press Enter to go back..."));
 }
 
 async function removeGame(games: GameConfig[]) {
   if (games.length === 0) return;
-  const idxStr = await prompt("Nummer van game om te verwijderen (leeg = annuleren)");
+  const idxStr = await prompt("Game number to remove (empty = cancel)");
   const idx = Number(idxStr) - 1;
   if (!Number.isInteger(idx) || idx < 0 || idx >= games.length) return;
 
   const [removed] = games.splice(idx, 1);
+  if (!removed) return;
   await saveGames(games);
-  console.log(`Verwijderd: ${removed.name}`);
-  await rl.question(dim("Druk op Enter om terug te gaan..."));
+  console.log(`Removed: ${removed.name}`);
+  await rl.question(dim("Press Enter to go back..."));
 }
 
 async function menu() {
   while (true) {
     const games = await loadGames();
     clear();
-    console.log(bold("Steam Patch Sync - Configuratie\n"));
+    console.log(bold("Steam Patch Sync - Configuration\n"));
 
     if (games.length === 0) {
-      console.log(dim("Geen games geconfigureerd.\n"));
+      console.log(dim("No games configured.\n"));
     } else {
       games.forEach((g, i) => {
         const globTag = g.chapterGlob ? " + chapter-glob" : "";
@@ -92,10 +93,10 @@ async function menu() {
       console.log("");
     }
 
-    console.log("  [a] Game toevoegen");
-    console.log("  [d] Game verwijderen");
-    console.log("  [r] Sync nu draaien");
-    console.log("  [q] Afsluiten\n");
+    console.log("  [a] Add game");
+    console.log("  [d] Remove game");
+    console.log("  [r] Run sync now");
+    console.log("  [q] Quit\n");
 
     const choice = (await rl.question("> ")).trim().toLowerCase();
 
@@ -105,9 +106,9 @@ async function menu() {
       await removeGame(games);
     } else if (choice === "r") {
       clear();
-      console.log(bold("Sync gestart...\n"));
+      console.log(bold("Sync started...\n"));
       await $`bun run sync.ts`.nothrow();
-      await rl.question(dim("\nKlaar. Druk op Enter om terug te gaan..."));
+      await rl.question(dim("\nDone. Press Enter to go back..."));
     } else if (choice === "q") {
       break;
     }

@@ -1,4 +1,4 @@
-import { s3, $, Glob } from "bun";
+import { S3Client, $, Glob } from "bun";
 import { stat, rm } from "node:fs/promises";
 
 export interface FileTarget {
@@ -28,17 +28,30 @@ interface PatchEntry {
   size: number;
 }
 
-interface BuildInfo {
-  name: string;
+interface BuildEntry {
   buildId: string;
   updatedAt: string;
   patches: Record<string, PatchEntry>;
 }
 
-type InfoManifest = Record<string, BuildInfo>;
+interface GameManifest {
+  name: string;
+  builds: BuildEntry[];
+}
+
+type InfoManifest = Record<string, GameManifest>;
 
 const CONFIG_PATH = "./games.json";
 const MAX_PATCH_RATIO = 0.2;
+
+const s3 = new S3Client({
+  endpoint: process.env.S3_ENDPOINT?.replace(/\/$/, ""),
+  region: process.env.S3_REGION ?? "us-east-1",
+  bucket: process.env.S3_BUCKET,
+  accessKeyId: process.env.S3_ACCESS_KEY_ID,
+  secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
+  virtualHostedStyle: false,
+});
 
 async function resolveTargets(game: GameConfig, macDir: string): Promise<FileTarget[]> {
   const targets = [...game.targets];
@@ -50,8 +63,8 @@ async function resolveTargets(game: GameConfig, macDir: string): Promise<FileTar
 
     for await (const macFile of glob.scan(macDir)) {
       const match = macFile.match(re);
-      if (!match) continue;
-      const num = match[1];
+      const num = match?.[1];
+      if (!num) continue;
       targets.push({
         id: idTemplate.replace("$1", num),
         macFile,
@@ -63,33 +76,44 @@ async function resolveTargets(game: GameConfig, macDir: string): Promise<FileTar
   return targets;
 }
 
+async function loadManifest(): Promise<InfoManifest> {
+  try {
+    return await s3.file("info.json").json();
+  } catch (err: any) {
+    const isMissing = err?.code === "NoSuchKey" || err?.status === 404;
+    if (!isMissing) throw err;
+    console.log("info.json does not exist yet; it will be created after the first sync.");
+    return {};
+  }
+}
+
 async function processGame(game: GameConfig, index: number, manifest: InfoManifest) {
-  const steamRes = await fetch(`https://api.steamcmd.net/v1/info/${game.appId}`).then((r) =>
+  const steamRes: any = await fetch(`https://api.steamcmd.net/v1/info/${game.appId}`).then((r) =>
     r.json()
   );
   const latestBuildId: string | undefined =
     steamRes.data?.[game.appId]?.depots?.branches?.public?.buildid;
 
   if (!latestBuildId) {
-    console.warn(`[${game.appId}] Kon buildid niet ophalen`);
+    console.warn(`[${game.appId}] Could not fetch build ID`);
     return;
   }
 
-  if (manifest[game.appId]?.buildId === latestBuildId) {
+  if (manifest[game.appId]?.builds?.some((b) => b.buildId === latestBuildId)) {
     console.log(`[${game.appId}] ${game.name} is up-to-date (build ${latestBuildId})`);
     return;
   }
 
-  const workDir = `/tmp/steam-build-${game.appId}-${latestBuildId}`;
-  const baseLoginId = 99100 + index * 2;
   const steamUser = process.env.STEAM_USER;
-
   if (!steamUser) {
-    throw new Error("STEAM_USER environment variable ontbreekt");
+    throw new Error("Missing STEAM_USER environment variable");
   }
 
+  const workDir = `/tmp/steam-build-${game.appId}-${latestBuildId}`;
+  const baseLoginId = 99100 + index * 2;
+
   try {
-    console.log(`[${game.appId}] Nieuwe build ${latestBuildId} gevonden voor ${game.name}`);
+    console.log(`[${game.appId}] Found new build ${latestBuildId} for ${game.name}`);
 
     await $`DepotDownloader -app ${game.appId} -depot ${game.macDepot} -os macos -username ${steamUser} -loginid ${baseLoginId} -remember-password -dir ${workDir}/mac`;
     await $`DepotDownloader -app ${game.appId} -depot ${game.winDepot} -os windows -username ${steamUser} -loginid ${baseLoginId + 1} -remember-password -dir ${workDir}/win`;
@@ -113,29 +137,34 @@ async function processGame(game: GameConfig, index: number, manifest: InfoManife
       const limit = Math.min(macStat.size, winStat.size) * MAX_PATCH_RATIO;
       if (patchStat.size >= limit) {
         console.error(
-          `[${game.appId}:${target.id}] Patch te groot: ${patchStat.size} bytes (limiet: ${Math.floor(limit)})`
+          `[${game.appId}:${target.id}] Patch too large: ${patchStat.size} bytes (limit: ${Math.floor(limit)})`
         );
-        return; // Hele build skippen als een target faalt
+        return;
       }
 
       const patchKey = `patches/${game.appId}/${latestBuildId}/${target.id}.xdelta`;
       await s3.write(patchKey, Bun.file(patchPath));
       patches[target.id] = { key: patchKey, size: patchStat.size };
-      console.log(`[${game.appId}:${target.id}] Geupload (${patchStat.size} bytes)`);
+      console.log(`[${game.appId}:${target.id}] Uploaded (${patchStat.size} bytes)`);
     }
 
-    manifest[game.appId] = {
-      name: game.name,
+    let entry = manifest[game.appId];
+    if (!entry || !Array.isArray(entry.builds)) {
+      entry = { name: game.name, builds: [] };
+      manifest[game.appId] = entry;
+    }
+    entry.name = game.name;
+    entry.builds.unshift({
       buildId: latestBuildId,
       updatedAt: new Date().toISOString(),
       patches,
-    };
+    });
 
     await s3.write("info.json", JSON.stringify(manifest, null, 2), {
       type: "application/json",
     });
 
-    console.log(`[${game.appId}] info.json bijgewerkt naar build ${latestBuildId}`);
+    console.log(`[${game.appId}] Updated info.json with build ${latestBuildId}`);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
@@ -143,14 +172,13 @@ async function processGame(game: GameConfig, index: number, manifest: InfoManife
 
 async function main() {
   const games: GameConfig[] = await Bun.file(CONFIG_PATH).json();
-  const infoFile = s3.file("info.json");
-  const manifest: InfoManifest = (await infoFile.exists()) ? await infoFile.json() : {};
+  const manifest = await loadManifest();
 
-  for (let i = 0; i < games.length; i++) {
+  for (const [i, game] of games.entries()) {
     try {
-      await processGame(games[i], i, manifest);
+      await processGame(game, i, manifest);
     } catch (err) {
-      console.error(`[${games[i].appId}] Fout bij ${games[i].name}:`, err);
+      console.error(`[${game.appId}] Error processing ${game.name}:`, err);
     }
   }
 }

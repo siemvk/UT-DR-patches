@@ -9,8 +9,16 @@ bun install
 To run:
 
 ```bash
-bun run 
+bun run sync.ts
 ```
+
+To manage configured games:
+
+```bash
+bun run tui.ts
+```
+
+Copy `.env.example` to `.env` and fill in your credentials before running.
 
 To type check:
 

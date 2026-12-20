@@ -1,0 +1,15 @@
+[
+  {
+    "name": "Undertale",
+    "appId": "391540",
+    "macDepot": "391542",
+    "winDepot": "391541",
+    "targets": [
+      {
+        "id": "main",
+        "macFile": "UNDERTALE.app/Contents/Resources/game.ios",
+        "winFile": "data.win"
+      }
+    ]
+  }
+]
